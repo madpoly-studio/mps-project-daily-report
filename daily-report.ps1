@@ -112,7 +112,7 @@ $MaxBulletLinesPerBlock = 40
 $StateKeys = @('lastEnd', 'sentAt', 'history', 'sprintsReported', 'sprintCheckedUntil')
 # Key riêng của project: chỉ được nằm trong projects\<KEY>.env. Có trong .env chung thì throw, để project này không
 # lặng lẽ kế thừa webhook / repo / board của project khác (gửi nhầm channel). JIRA_DONE_STATUSES được phép làm mặc định chung.
-$ProjectOnlyKeys = @('JIRA_PROJECT', 'JIRA_BOARD_ID', 'GITLAB_PROJECTS', 'TEAMS_WEBHOOK_URL')
+$ProjectOnlyKeys = @('JIRA_PROJECT', 'JIRA_BOARD_ID', 'GITLAB_PROJECTS', 'GITLAB_SERVER_PROJECTS', 'TEAMS_WEBHOOK_URL')
 
 $utf8 = New-Object Text.UTF8Encoding $false
 # Truyền -SprintId: chỉ gửi card tổng kết của sprint đó, bỏ qua daily.
@@ -888,7 +888,24 @@ try {
     # ---------- GitLab ----------
     $gitlabHost = Get-Setting $cfg 'GITLAB_HOST'
     $gitlabToken = Get-Setting $cfg 'GITLAB_TOKEN' ''
-    $gitlabProjects = (Get-Setting $cfg 'GITLAB_PROJECTS').Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+    # Repo client (GITLAB_PROJECTS, bắt buộc) + repo server (GITLAB_SERVER_PROJECTS, tuỳ chọn: không khai báo thì không đọc).
+    $repoRole = [ordered]@{}
+    foreach ($r in @(
+            @{ key = 'GITLAB_PROJECTS'; role = 'client'; default = $null },
+            @{ key = 'GITLAB_SERVER_PROJECTS'; role = 'server'; default = '' })) {
+        $raw = if ($null -eq $r.default) { Get-Setting $cfg $r.key } else { Get-Setting $cfg $r.key $r.default }
+        foreach ($p in @($raw.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+            # So khớp không phân biệt hoa thường như GitLab: một repo nằm ở cả hai danh sách thì MR bị đếm đôi.
+            $dup = @($repoRole.Keys | Where-Object { $_ -eq $p })
+            if ($dup.Count -gt 0) {
+                if ($repoRole[$dup[0]] -ne $r.role) { throw "Repo $p nằm ở cả GITLAB_PROJECTS và GITLAB_SERVER_PROJECTS trong $projectEnvPath." }
+                continue
+            }
+            $repoRole[$p] = $r.role
+        }
+    }
+    $gitlabProjects = @($repoRole.Keys)
+    $hasServer = @($repoRole.Values) -contains 'server'
     $glab = (Get-Command glab -ErrorAction SilentlyContinue).Source
     if (-not $glab) { $glab = Join-Path $env:LOCALAPPDATA 'Programs\glab\glab.exe' }
     if (-not (Test-Path -LiteralPath $glab)) { throw "Không tìm thấy glab.exe" }
@@ -914,12 +931,26 @@ try {
             $page++
         } while ($n -eq 100)
         $mrsByProject[$proj] = @($list | Sort-Object { [DateTimeOffset]::Parse($_.merged_at) })
-        Write-Host "GitLab $proj`: $($list.Count) MR merged"
+        Write-Host "GitLab $proj ($($repoRole[$proj]))`: $($list.Count) MR merged"
+    }
+    # Nhãn repo trên từng dòng MR. Có repo server: ghi client / server (thêm tên repo nếu một phía có nhiều repo);
+    # chỉ có repo client: nhiều repo thì ghi tên repo, một repo thì không ghi.
+    $roleRepoCount = @{}
+    foreach ($role in $repoRole.Values) { $roleRepoCount[$role] = 1 + [int]$roleRepoCount[$role] }
+    function Get-RepoLabel([string]$proj) {
+        $name = $proj.Split('/')[-1]
+        if ($hasServer) {
+            $role = $repoRole[$proj]
+            $icon = if ($role -eq 'server') { '🖥️' } else { '📱' }
+            if ($roleRepoCount[$role] -gt 1) { return "$icon $role`: $name" }
+            return "$icon $role"
+        }
+        if ($repoRole.Count -gt 1) { return $name }
+        return $null
     }
 
     # ---------- Ghép Jira <-> MR theo mã task trong tên branch / tiêu đề MR ----------
     $keyRegex = '(?i)\b' + [regex]::Escape($jiraProject) + '-(\d+)\b'
-    $multiProject = $mrsByProject.Count -gt 1
     $allMrs = @(foreach ($proj in $mrsByProject.Keys) {
         foreach ($m in $mrsByProject[$proj]) {
             $keys = @([regex]::Matches(($m.source_branch + ' ' + $m.title), $keyRegex) |
@@ -1160,7 +1191,8 @@ try {
             $m = $e.Mr
             $parts = @('↳ [!{0}]({1}) {2} → {3}' -f $m.iid, $m.web_url, $m.source_branch, $m.target_branch)
             $parts += Get-MrPeople $m $skip
-            if ($multiProject) { $parts += $e.Project.Split('/')[-1] }
+            $repoLabel = Get-RepoLabel $e.Project
+            if ($repoLabel) { $parts += $repoLabel }
             $mid += (New-Text ($parts -join ' · ') @{ size = 'Small'; spacing = 'None' })
         }
         return (New-Row ('[{0}]({1}/browse/{0})' -f $i.key, $jiraUrl) $mid @(New-StatusText $st.name $st.statusCategory.key))
@@ -1170,7 +1202,8 @@ try {
         $m = $e.Mr
         $parts = @("$($m.source_branch) → $($m.target_branch)")
         $parts += Get-MrPeople $m ''
-        if ($multiProject) { $parts += $e.Project.Split('/')[-1] }
+        $repoLabel = Get-RepoLabel $e.Project
+        if ($repoLabel) { $parts += $repoLabel }
         $mid = @(
             (New-Text (Escape-Md $m.title)),
             (New-Text ($parts -join ' · ') @{ size = 'Small'; isSubtle = $true; spacing = 'None' })
@@ -1239,6 +1272,10 @@ try {
             ) })
 
             $notes = @()
+            if ($hasServer) {
+                $clientMrs = @($allMrs | Where-Object { $repoRole[$_.Project] -eq 'client' }).Count
+                $notes += "MR merged: 📱 client $clientMrs · 🖥️ server $($allMrs.Count - $clientMrs)"
+            }
             if ($hasPrev) {
                 $notes += '▲▼ so với báo cáo trước (' + (Format-Range ([datetime]::ParseExact($prev.start, 'yyyy-MM-dd', $null)) ([datetime]::ParseExact($prev.end, 'yyyy-MM-dd', $null))) + ')'
             }

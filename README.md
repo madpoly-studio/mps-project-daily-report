@@ -8,6 +8,10 @@ Task Scheduler, một file cấu hình, một state riêng — xem [Nhiều proj
 - **GitLab only**: MR merge không ghép được task done nào; nếu MR có mã ticket (DG hoặc project khác như ART) thì ghi kèm trạng thái hiện tại.
   Nền **đỏ** khi có MR không có ticket nào (phạm rule DevOps), nền vàng khi MR nào cũng có ticket.
 
+MR được đọc từ repo client (`GITLAB_PROJECTS`) và, nếu project có, repo server (`GITLAB_SERVER_PROJECTS`, tuỳ chọn).
+Một task có thể có MR ở cả hai repo. Khi có repo server, mỗi dòng MR ghi `📱 client` / `🖥️ server`, và dưới KPI có
+dòng chia số MR merged theo client / server.
+
 Đầu card: lời chào theo thứ (8 câu/thứ, đổi theo tuần), 4 chỉ số kèm ▲▼ so với báo cáo trước, sparkline, MVP;
 cuối card: bảng đóng góp theo người; thứ 6 có tổng kết tuần. Lịch sử số liệu lưu trong `state\<KEY>.json` (`history`).
 
@@ -60,7 +64,8 @@ logs\
 
 Thêm project mới (vd `ART`):
 
-1. Copy `projects\example.env.sample` thành `projects\ART.env`, điền `GITLAB_PROJECTS`, `TEAMS_WEBHOOK_URL`
+1. Copy `projects\example.env.sample` thành `projects\ART.env`, điền `GITLAB_PROJECTS` (repo client),
+   `GITLAB_SERVER_PROJECTS` nếu project có repo server, `TEAMS_WEBHOOK_URL`
    (tạo theo [Tạo URL webhook Teams](#tạo-url-webhook-teams-workflows))
    và `JIRA_PROJECT` / `JIRA_BOARD_ID` / `JIRA_DONE_STATUSES` nếu cần.
 2. Xem thử: `.\daily-report.ps1 -Project ART -DryRun` (có thể thêm `-Test` thay cho `-DryRun` để gửi vào chat test).
@@ -89,7 +94,7 @@ Bản cũ dùng `state.json` ở thư mục gốc, để mọi key trong `.env` 
 
 Đọc `.env` (chung) trước, rồi `projects\<KEY>.env` ghi đè: key nào có trong file project (kể cả để trống) đều thắng
 key cùng tên trong `.env`. Key tuỳ chọn không dùng thì để dạng comment (`# KEY=...`). Comment phải nằm trên dòng riêng.
-`JIRA_PROJECT`, `JIRA_BOARD_ID`, `GITLAB_PROJECTS`, `TEAMS_WEBHOOK_URL` chỉ được khai báo trong file project (có trong
+`JIRA_PROJECT`, `JIRA_BOARD_ID`, `GITLAB_PROJECTS`, `GITLAB_SERVER_PROJECTS`, `TEAMS_WEBHOOK_URL` chỉ được khai báo trong file project (có trong
 `.env` thì báo lỗi); `GITLAB_PROJECTS` bắt buộc, `TEAMS_WEBHOOK_URL` bắt buộc khi gửi group.
 `JIRA_DONE_STATUSES` có thể đặt trong `.env` làm mặc định chung.
 
@@ -108,7 +113,8 @@ key cùng tên trong `.env`. Key tuỳ chọn không dùng thì để dạng com
 |---|---|
 | `JIRA_PROJECT` | (tuỳ chọn) mã project Jira; không khai báo thì mặc định là `<KEY>` |
 | `JIRA_BOARD_ID` | (tuỳ chọn) id scrum board cho card tổng kết sprint, nhiều board cách nhau bằng dấu phẩy; không khai báo thì tự tìm mọi scrum board của `JIRA_PROJECT` (DG hiện là `357`) |
-| `GITLAB_PROJECTS` | danh sách `group/repo`, cách nhau bằng dấu phẩy — thêm repo server vào đây |
+| `GITLAB_PROJECTS` | repo client dạng `group/repo` (vd `mps/dead-gate`), nhiều repo cách nhau bằng dấu phẩy |
+| `GITLAB_SERVER_PROJECTS` | (tuỳ chọn) repo server dạng `group/repo` (vd `mps/dead-gate-server`), nhiều repo cách nhau bằng dấu phẩy; không khai báo thì không đọc repo server. Một repo không được nằm ở cả hai danh sách |
 | `TEAMS_WEBHOOK_URL` | URL Workflow "Post to a channel when a webhook request is received" của channel Teams nhận báo cáo project này (xem [Tạo URL webhook Teams](#tạo-url-webhook-teams-workflows)) |
 | `JIRA_DONE_STATUSES` | (tuỳ chọn) mặc định `Closed,Resolved,Done` |
 
