@@ -150,6 +150,17 @@ function Get-Setting([hashtable]$cfg, [string]$key, [string]$default) {
     return $v
 }
 
+# Key bật / tắt: trống hoặc không khai báo thì lấy $default; giá trị lạ thì throw (gõ sai không bị lặng lẽ hiểu nhầm).
+function Get-BoolSetting([hashtable]$cfg, [string]$key, [bool]$default) {
+    $v = Get-Setting $cfg $key ''
+    if (-not $v) { return $default }
+    switch ($v.ToLowerInvariant()) {
+        { $_ -in 'true', '1', 'yes', 'on' } { return $true }
+        { $_ -in 'false', '0', 'no', 'off' } { return $false }
+    }
+    throw "$key='$v' không hợp lệ: dùng true / false (hoặc 1 / 0, yes / no, on / off)."
+}
+
 # Đọc .env chung trước, rồi projects\<KEY>.env ghi đè (key nào cũng ghi đè được).
 # Key trong $ProjectOnlyKeys chỉ lấy từ file project. File project không có JIRA_PROJECT thì JIRA_PROJECT = <KEY>.
 function Read-ProjectConfig {
@@ -774,7 +785,7 @@ function New-SprintCard($sprint, [object[]]$sprintIssues, [string]$title) {
         [void]$body.Add((New-Text "⭐ MVP sprint: $names — $topDone task hoàn thành" @{ spacing = 'Medium' }))
     }
     # Biểu đồ tròn đóng góp theo số task hoàn thành; $members đã sắp done giảm dần, "Chưa gán" cuối.
-    if ($doneCount -gt 0) {
+    if ($showChart -and $doneCount -gt 0) {
         $toSlice = { [pscustomobject]@{ legend = $_.s; value = $_.done.Count } }
         $chart = New-PieChart $PieTitle @($members | Where-Object { $_.a } | ForEach-Object $toSlice) `
             @($members | Where-Object { -not $_.a } | ForEach-Object $toSlice)
@@ -867,6 +878,8 @@ try {
     $jiraProject = Get-Setting $cfg 'JIRA_PROJECT'
     $doneStatusNames = @((Get-Setting $cfg 'JIRA_DONE_STATUSES' 'Closed,Resolved,Done').Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     $doneStatuses = $doneStatusNames | ForEach-Object { '"' + $_ + '"' }
+    # Biểu đồ tròn trong card daily và card sprint; project tự tắt bằng SHOW_CHART=false.
+    $showChart = Get-BoolSetting $cfg 'SHOW_CHART' $true
 
     if ($sprintOnly) {
         $phase = 'sprint-only'
@@ -1355,7 +1368,7 @@ try {
             if ($mvp) { [void]$body.Add((New-Text "⭐ MVP: $mvp" @{ spacing = 'Medium' })) }
 
             # Biểu đồ tròn đóng góp theo số task done; đặt sớm để luôn nằm ở phần 1 khi Split-Card tách card.
-            if ($issues.Count -gt 0) {
+            if ($showChart -and $issues.Count -gt 0) {
                 $slices = @(@($people.Values | Where-Object { $_.t -gt 0 } | Sort-Object @{ e = { $_.t }; Descending = $true }, n) |
                     ForEach-Object { [pscustomobject]@{ legend = (Get-ShortName $_.n -Raw); value = $_.t } })
                 $unassigned = @($issues | Where-Object { -not $_.fields.assignee }).Count

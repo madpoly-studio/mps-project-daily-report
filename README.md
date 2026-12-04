@@ -19,7 +19,7 @@ cuối card: bảng đóng góp theo người; thứ 6 có tổng kết tuần. 
 **Biểu đồ tròn "📊 Task done theo thành viên"** (có ở cả card daily và card sprint): dùng phần tử `Chart.Pie` của Teams,
 nên card ở version 1.5. Màu gán theo thứ hạng, xen kẽ nóng / lạnh (`$PieColors`); tối đa 8 lát (`$MaxPieSlices`),
 nhiều người hơn thì phần đuôi gộp thành "Khác". "Khác" và "Chưa gán" màu xám. Dưới 2 lát thì không vẽ.
-Client không vẽ được chart thì hiện danh sách text "Tên: N task (x%)" thay thế. Teams không hỗ trợ ghi tên lên lát,
+Client không vẽ được chart thì hiện danh sách text "Tên: N task (x%)" thay thế. Tắt bằng `SHOW_CHART=false`. Teams không hỗ trợ ghi tên lên lát,
 tên chỉ nằm ở chú thích màu bên cạnh.
 
 Card lớn hơn ~20KB (Teams lặng lẽ bỏ card quá lớn dù webhook vẫn trả 202) được tự tách thành nhiều tin nhắn liên tiếp
@@ -103,7 +103,7 @@ Bản cũ dùng `state.json` ở thư mục gốc, để mọi key trong `.env` 
 key cùng tên trong `.env`. Key tuỳ chọn không dùng thì để dạng comment (`# KEY=...`). Comment phải nằm trên dòng riêng.
 `JIRA_PROJECT`, `JIRA_BOARD_ID`, `GITLAB_PROJECTS`, `GITLAB_SERVER_PROJECTS`, `TEAMS_WEBHOOK_URL` chỉ được khai báo trong file project (có trong
 `.env` thì báo lỗi); `GITLAB_PROJECTS` bắt buộc, `TEAMS_WEBHOOK_URL` bắt buộc khi gửi group.
-`JIRA_DONE_STATUSES` có thể đặt trong `.env` làm mặc định chung.
+`JIRA_DONE_STATUSES`, `SHOW_CHART` có thể đặt trong `.env` làm mặc định chung.
 
 ### `.env` — dùng chung (không commit, mẫu `.env.sample`)
 
@@ -124,6 +124,7 @@ key cùng tên trong `.env`. Key tuỳ chọn không dùng thì để dạng com
 | `GITLAB_SERVER_PROJECTS` | (tuỳ chọn) repo server dạng `group/repo` (vd `mps/dead-gate-server`), nhiều repo cách nhau bằng dấu phẩy; không khai báo thì không đọc repo server. Một repo không được nằm ở cả hai danh sách |
 | `TEAMS_WEBHOOK_URL` | URL Workflow "Post to a channel when a webhook request is received" của channel Teams nhận báo cáo project này (xem [Tạo URL webhook Teams](#tạo-url-webhook-teams-workflows)) |
 | `JIRA_DONE_STATUSES` | (tuỳ chọn) mặc định `Closed,Resolved,Done` |
+| `SHOW_CHART` | (tuỳ chọn) `true` / `false`: hiện biểu đồ tròn task done theo người trong card daily và card sprint; mặc định `true` |
 
 ### Tạo URL webhook Teams (Workflows)
 
