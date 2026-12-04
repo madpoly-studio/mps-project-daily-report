@@ -12,8 +12,15 @@ MR được đọc từ repo client (`GITLAB_PROJECTS`) và, nếu project có, 
 Một task có thể có MR ở cả hai repo. Khi có repo server, mỗi dòng MR ghi `📱 client` / `🖥️ server`, và dưới KPI có
 dòng chia số MR merged theo client / server.
 
-Đầu card: lời chào theo thứ (8 câu/thứ, đổi theo tuần), 4 chỉ số kèm ▲▼ so với báo cáo trước, sparkline, MVP;
+Đầu card: lời chào theo thứ (8 câu/thứ, đổi theo tuần), 4 chỉ số kèm ▲▼ so với báo cáo trước, sparkline, MVP,
+biểu đồ tròn số task done theo người (xem bên dưới);
 cuối card: bảng đóng góp theo người; thứ 6 có tổng kết tuần. Lịch sử số liệu lưu trong `state\<KEY>.json` (`history`).
+
+**Biểu đồ tròn "📊 Task done theo thành viên"** (có ở cả card daily và card sprint): dùng phần tử `Chart.Pie` của Teams,
+nên card ở version 1.5. Màu gán theo thứ hạng, xen kẽ nóng / lạnh (`$PieColors`); tối đa 8 lát (`$MaxPieSlices`),
+nhiều người hơn thì phần đuôi gộp thành "Khác". "Khác" và "Chưa gán" màu xám. Dưới 2 lát thì không vẽ.
+Client không vẽ được chart thì hiện danh sách text "Tên: N task (x%)" thay thế. Teams không hỗ trợ ghi tên lên lát,
+tên chỉ nằm ở chú thích màu bên cạnh.
 
 Card lớn hơn ~20KB (Teams lặng lẽ bỏ card quá lớn dù webhook vẫn trả 202) được tự tách thành nhiều tin nhắn liên tiếp
 (`· phần 1/N`, `phần 2/N`, ..., cách nhau 5 giây), giữ đủ mọi dòng; section nào vừa một tin nhắn thì giữ nguyên,
@@ -33,7 +40,7 @@ Sáng hôm sau khi sprint kết thúc, ngay sau card daily là một card **tổ
   Lần chạy nào có khoảng báo cáo chứa thời điểm đó thì gửi card của sprint đó. Chỉ xét sprint `active` / `closed` thuộc
   scrum board của project (`JIRA_BOARD_ID`, để trống thì tự tìm mọi scrum board của `JIRA_PROJECT`).
 - **Nội dung**: tên sprint + ngày bắt đầu – kết thúc, mục tiêu sprint (nếu có), chỉ số (tổng task, hoàn thành, chưa xong,
-  tỉ lệ hoàn thành, số thành viên), MVP sprint, rồi từng thành viên với danh sách task: ✅ đã xong trước, ⏳ chưa xong
+  tỉ lệ hoàn thành, số thành viên), MVP sprint, biểu đồ tròn số task hoàn thành theo người, rồi từng thành viên với danh sách task: ✅ đã xong trước, ⏳ chưa xong
   (kèm trạng thái). Task chưa gán người nằm cuối. Không ghép MR, không link — chỉ để tổng kết.
   Task "hoàn thành" = trạng thái nằm trong `JIRA_DONE_STATUSES` hoặc thuộc nhóm trạng thái done của Jira.
   Người có hơn 40 task được chia thành nhiều khối (`(tiếp)`) để card dài vẫn tách tin nhắn được.

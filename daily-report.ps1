@@ -108,6 +108,16 @@ $SprintCatchUpDays = 14
 # Card sprint: số dòng task tối đa mỗi TextBlock; người có nhiều task hơn được chia thành nhiều Container
 # để không block nào vượt $MaxPayloadBytes (Split-Card chỉ chuyển nguyên block, không chia được TextBlock).
 $MaxBulletLinesPerBlock = 40
+# Biểu đồ tròn: tối đa số lát (>= 3); nhiều hơn thì gộp phần đuôi thành "Khác" để chart còn đọc được.
+$MaxPieSlices = 8
+$PieTitle = '📊 Task done theo thành viên'
+# Màu thành viên (tên màu của Teams chart), xếp xen kẽ nóng / lạnh để hai lát cạnh nhau luôn tương phản rõ.
+# Đủ $MaxPieSlices màu: không có "Chưa gán" thì tối đa 8 thành viên hiện riêng.
+$PieColors = @('categoricalBlue', 'categoricalMarigold', 'categoricalTeal', 'categoricalRed',
+    'categoricalPurple', 'categoricalLime', 'categoricalLightBlue', 'divergingMaroon')
+# "Khác" và "Chưa gán": màu xám, không lẫn với màu thành viên.
+$PieOtherColor = 'divergingGray'
+$PiePinnedColor = 'neutral'
 # Các trường của state\<KEY>.json; mang đủ trong bộ nhớ để lần ghi nào cũng không làm mất trường khác.
 $StateKeys = @('lastEnd', 'sentAt', 'history', 'sprintsReported', 'sprintCheckedUntil')
 # Key riêng của project: chỉ được nằm trong projects\<KEY>.env. Có trong .env chung thì throw, để project này không
@@ -242,7 +252,7 @@ function New-AdaptiveCard([object[]]$body) {
     return @{
         '$schema' = 'http://adaptivecards.io/schemas/adaptive-card.json'
         type      = 'AdaptiveCard'
-        version   = '1.4'
+        version   = '1.5'
         msteams   = @{ width = 'Full' }
         body      = @($body)
     }
@@ -276,6 +286,10 @@ function Get-CardLines($el, [string]$indent = '') {
         }
         'FactSet' { foreach ($f in $el.facts) { "$indent$($f.title): $($f.value)" } }
         'Container' { foreach ($i in $el.items) { Get-CardLines $i $indent } }
+        'Chart.Pie' {
+            "$indent$($el.title)"
+            foreach ($d in $el.data) { "$indent  $($d.legend): $($d.value)" }
+        }
         'ColumnSet' {
             $cols = @(foreach ($c in $el.columns) { , @(foreach ($i in $c.items) { Get-CardLines $i '' }) })
             $counts = @($cols | ForEach-Object { $_.Count } | Select-Object -Unique)
@@ -318,6 +332,40 @@ function New-Kpi([string]$value, [string]$label, [string]$color, $delta, [bool]$
         else { $items += (New-Delta $delta $suffix) }
     }
     return @{ type = 'Column'; width = 'stretch'; items = $items }
+}
+
+# Biểu đồ tròn đặc (Chart.Pie, cần card 1.5). $slices: các object { legend; value } (tên chưa escape), nơi gọi đã sắp
+# theo thứ tự hiển thị; $pinned (vd "Chưa gán") luôn hiện riêng ở cuối, không bị gộp vào "Khác".
+# Bỏ lát <= 0; quá $MaxPieSlices lát thì gộp phần đuôi của $slices thành "Khác".
+# Màu: lát thứ i của $slices lấy $PieColors[i]; "Khác" và $pinned dùng màu xám riêng.
+# Dưới 2 lát thì trả $null (nơi gọi bỏ qua): một hình tròn 100% không thêm thông tin gì.
+# fallback: client không vẽ được chart thì hiện danh sách text thay thế.
+function New-PieChart([string]$title, [object[]]$slices, [object[]]$pinned = @()) {
+    $toData = { @($args[0] | Where-Object { $null -ne $_ -and [int]$_.value -gt 0 } |
+        ForEach-Object { @{ legend = [string]$_.legend; value = [int]$_.value } }) }
+    # @(...) bên ngoài: output của scriptblock bị trải ra (rỗng -> $null, một lát -> hashtable đơn).
+    $data = @(& $toData $slices)
+    $pin = @(& $toData $pinned)
+    $other = @()
+    $keep = [math]::Max(1, $MaxPieSlices - 1 - $pin.Count)
+    if ($data.Count -gt $keep + 1) {
+        $rest = [int]($data[$keep..($data.Count - 1)] | ForEach-Object { $_.value } | Measure-Object -Sum).Sum
+        $data = @($data[0..($keep - 1)])
+        $other = @(@{ legend = 'Khác'; value = $rest; color = $PieOtherColor })
+    }
+    for ($c = 0; $c -lt $data.Count; $c++) { $data[$c].color = $PieColors[$c % $PieColors.Count] }
+    foreach ($p in $pin) { $p.color = $PiePinnedColor }
+    $data = @($data) + @($other) + @($pin)
+    if ($data.Count -lt 2) { return $null }
+    $total = [int]($data | ForEach-Object { $_.value } | Measure-Object -Sum).Sum
+    $lines = @("**$title**") + @(foreach ($s in $data) { '- {0}: {1} task ({2}%)' -f (Escape-Md $s.legend), $s.value, (Get-Pct $s.value $total) })
+    return @{
+        type     = 'Chart.Pie'
+        title    = $title
+        spacing  = 'Medium'
+        data     = @($data)
+        fallback = (New-Text ($lines -join "`r`n"))
+    }
 }
 
 # ---------- Tách card thành nhiều tin nhắn khi vượt $MaxPayloadBytes ----------
@@ -725,6 +773,13 @@ function New-SprintCard($sprint, [object[]]$sprintIssues, [string]$title) {
         $names = @($assigned | Where-Object { $_.done.Count -eq $topDone } | ForEach-Object { '**' + (Escape-Md $_.s) + '**' }) -join ' & '
         [void]$body.Add((New-Text "⭐ MVP sprint: $names — $topDone task hoàn thành" @{ spacing = 'Medium' }))
     }
+    # Biểu đồ tròn đóng góp theo số task hoàn thành; $members đã sắp done giảm dần, "Chưa gán" cuối.
+    if ($doneCount -gt 0) {
+        $toSlice = { [pscustomobject]@{ legend = $_.s; value = $_.done.Count } }
+        $chart = New-PieChart $PieTitle @($members | Where-Object { $_.a } | ForEach-Object $toSlice) `
+            @($members | Where-Object { -not $_.a } | ForEach-Object $toSlice)
+        if ($chart) { [void]$body.Add($chart) }
+    }
 
     foreach ($m in $members) {
         $lines = @(foreach ($i in @($m.done | Sort-Object { Get-IssueSortKey $_.key })) {
@@ -1053,10 +1108,12 @@ try {
         $g = Get-GivenName $p.n
         $givenCount[$g] = 1 + [int]$givenCount[$g]
     }
-    function Get-ShortName([string]$full) {
+    # -Raw: không Escape-Md (vd legend của chart là text thuần, không render markdown).
+    function Get-ShortName([string]$full, [switch]$Raw) {
         $g = Get-GivenName $full
-        if (-not $g -or $givenCount[$g] -gt 1) { return (Escape-Md $full) }
-        return (Escape-Md $g)
+        $s = if (-not $g -or $givenCount[$g] -gt 1) { $full } else { $g }
+        if ($Raw) { return $s }
+        return (Escape-Md $s)
     }
 
     function Format-Stats([int]$t, [int]$m) {
@@ -1296,6 +1353,15 @@ try {
             }
             $mvp = Format-Mvp $people
             if ($mvp) { [void]$body.Add((New-Text "⭐ MVP: $mvp" @{ spacing = 'Medium' })) }
+
+            # Biểu đồ tròn đóng góp theo số task done; đặt sớm để luôn nằm ở phần 1 khi Split-Card tách card.
+            if ($issues.Count -gt 0) {
+                $slices = @(@($people.Values | Where-Object { $_.t -gt 0 } | Sort-Object @{ e = { $_.t }; Descending = $true }, n) |
+                    ForEach-Object { [pscustomobject]@{ legend = (Get-ShortName $_.n -Raw); value = $_.t } })
+                $unassigned = @($issues | Where-Object { -not $_.fields.assignee }).Count
+                $chart = New-PieChart $PieTitle $slices @([pscustomobject]@{ legend = 'Chưa gán'; value = $unassigned })
+                if ($chart) { [void]$body.Add($chart) }
+            }
 
             # 2 + 3. Section có màu nền, mỗi task/MR là một dòng 3 cột
             [void]$body.Add((New-Section "🔗 Jira – GitLab · $($jiraGit.Count)" 'Task done có MR merged đi kèm' 'good' `
