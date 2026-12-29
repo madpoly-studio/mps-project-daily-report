@@ -288,10 +288,11 @@ function Escape-Md([string]$s) {
 }
 
 # In card ra console (DryRun): bỏ URL của link markdown, ColumnSet in theo hàng.
+# TextBlock ẩn (mũi tên ▾) thì bỏ qua, nhưng nội dung trong Container đang thu gọn vẫn in ra để xem đủ.
 function Get-CardLines($el, [string]$indent = '') {
     switch ($el.type) {
         'TextBlock' {
-            if ($el.text -and $el.text.Trim()) {
+            if ($el.isVisible -ne $false -and $el.text -and $el.text.Trim()) {
                 foreach ($l in ($el.text -split "`r?`n")) { $indent + ($l -replace '\[([^\]]+)\]\([^)]+\)', '$1') }
             }
         }
@@ -379,7 +380,75 @@ function New-PieChart([string]$title, [object[]]$slices, [object[]]$pinned = @()
     }
 }
 
+# ---------- Khối bấm để mở / thu gọn (Action.ToggleVisibility) ----------
+# Khi dựng và tách card, block vẫn phẳng, chỉ mang thêm key nội bộ _head = số item đầu luôn hiện.
+# ConvertTo-CollapsibleCard đổi sang cấu trúc mở / thu gọn ở bước cuối, nên key nội bộ không bao giờ có trong JSON.
+
+# Đánh dấu Container thu gọn được (COLLAPSE_SECTIONS=false, hoặc không có gì để ẩn, thì giữ nguyên).
+# -Continued: khối "(tiếp)" của block ngay trước; nằm cùng card thì được gộp vào block đó để chỉ có một nút.
+function Set-Collapsible($block, [int]$headCount, [switch]$Continued) {
+    if ($collapseSections -and @($block.items).Count -gt $headCount) {
+        $block._head = $headCount
+        if ($Continued) { $block._continued = $true }
+    }
+    return $block
+}
+
+# Block có _head -> bản sao gồm dòng đầu bấm được (mũi tên + các item luôn hiện) và Container ẩn chứa phần còn lại.
+# $id nên thật ngắn (c1): lặp lại nhiều lần trong JSON và tính vào $MaxPayloadBytes. Block khác trả về nguyên vẹn.
+function ConvertTo-CollapsibleBlock($block, [string]$id) {
+    if (-not $block.ContainsKey('_head')) { return $block }
+    $head = $block._head
+    $items = @($block.items)
+    $closedId = $id + 'a'
+    $openId = $id + 'b'
+    $out = $block.Clone()
+    $out.Remove('_head')
+    $out.Remove('_continued')
+    $out.items = @(
+        @{
+            type         = 'ColumnSet'
+            selectAction = @{ type = 'Action.ToggleVisibility'; title = 'Đóng / mở'; targetElements = @($id, $closedId, $openId) }
+            columns      = @(
+                @{ type = 'Column'; width = 'auto'; items = @(
+                    (New-Text '▸' @{ id = $closedId }),
+                    (New-Text '▾' @{ id = $openId; isVisible = $false })
+                ) },
+                @{ type = 'Column'; width = 'stretch'; items = @($items[0..($head - 1)]) }
+            )
+        },
+        @{ type = 'Container'; id = $id; isVisible = $false; spacing = 'Small'; items = @($items[$head..($items.Count - 1)]) }
+    )
+    return $out
+}
+
+# Bản sao của card để gửi / ghi file: id c1, c2, ... chỉ cần duy nhất trong một card (mỗi tin nhắn là một card riêng).
+function ConvertTo-CollapsibleCard($card) {
+    $out = $card.Clone()
+    # Gộp khối "(tiếp)" vào block trước nếu cùng card: bỏ tiêu đề của nó, nên card chỉ nhỏ hơn mức Split-Card đã đo.
+    $blocks = New-Object System.Collections.ArrayList
+    foreach ($block in $card.body) {
+        $last = if ($blocks.Count -gt 0) { $blocks[$blocks.Count - 1] } else { $null }
+        if ($block.ContainsKey('_continued') -and $last -and $last.ContainsKey('_head')) {
+            $merged = $last.Clone()
+            $merged.items = @($last.items) + @($block.items | Select-Object -Skip $block._head)
+            $blocks[$blocks.Count - 1] = $merged
+        } else { [void]$blocks.Add($block) }
+    }
+    $n = 0
+    $out.body = @(foreach ($block in $blocks) {
+        if ($block.ContainsKey('_head')) { $n++ }
+        ConvertTo-CollapsibleBlock $block "c$n"
+    })
+    return $out
+}
+
 # ---------- Tách card thành nhiều tin nhắn khi vượt $MaxPayloadBytes ----------
+# Số byte của block sau khi đổi sang dạng thu gọn, đo với id dài nhất nên id thật không làm block lớn hơn lúc xếp.
+function Get-BlockBytes($block) {
+    return (Get-JsonBytes (ConvertTo-CollapsibleBlock $block 'c999'))
+}
+
 function Get-PartSuffix([int]$no, [int]$total) { return " · phần $no/$total" }
 
 function Get-PartTitle($titleBlock, [int]$no, [int]$total) {
@@ -405,17 +474,19 @@ function Get-SectionRowStart($block) {
     return $k
 }
 
-# Một phần của section bị chia: giữ nguyên style/spacing, items bắt đầu bằng $lead.
+# Một phần của section bị chia: giữ nguyên style/spacing, items bắt đầu bằng $lead (phần luôn hiện khi section thu gọn).
 function New-SectionChunk($section, [object[]]$lead) {
     $chunk = $section.Clone()
     $chunk.items = New-Object System.Collections.ArrayList
     $chunk.items.AddRange($lead)
+    if ($chunk.ContainsKey('_head')) { $chunk._head = $lead.Count }
     return $chunk
 }
 
 # Xếp lần lượt các block vào các card sao cho payload mỗi card <= $maxBytes; section quá lớn cho một card,
 # hoặc không vừa chỗ còn lại khi card hiện tại chưa đầy một nửa, thì chia theo dòng.
 # Kích thước tính cộng dồn = payload body rỗng + JSON từng block + dấu phẩy giữa các block (đúng như ConvertTo-Json -Compress).
+# Block được đo ở dạng thu gọn (Get-BlockBytes) nhưng các card trả về vẫn phẳng: nơi gọi tự ConvertTo-CollapsibleCard.
 # Tiêu đề / header phần được đo với "99/99" (dài nhất) nên khi điền số phần thật, card không lớn hơn lúc xếp.
 # $title: đúng text của TextBlock tiêu đề trong card.
 function Split-Card($card, [string]$title, [int]$maxBytes) {
@@ -442,7 +513,7 @@ function Split-Card($card, [string]$title, [int]$maxBytes) {
 
     $cur = New-Part
     foreach ($block in $blocks) {
-        $b = if ([object]::ReferenceEquals($block, $titleBlock)) { Get-JsonBytes (Get-PartTitle $titleBlock 99 99) } else { Get-JsonBytes $block }
+        $b = if ([object]::ReferenceEquals($block, $titleBlock)) { Get-JsonBytes (Get-PartTitle $titleBlock 99 99) } else { Get-BlockBytes $block }
         if (Test-Fits $cur $b) { Add-Block $cur $block $b; continue }
 
         # Section không vừa chỗ còn lại: chuyển nguyên section sang card mới, trừ khi section quá lớn cho một card,
@@ -485,7 +556,7 @@ function Split-Card($card, [string]$title, [int]$maxBytes) {
                 $row.Remove('separator')
             }
             [void]$chunk.items.Add($row)
-            $cb = Get-JsonBytes $chunk
+            $cb = Get-BlockBytes $chunk
             # Phần đầu của section được ghép vào card hiện tại nếu vừa; phần tiếp theo luôn sang card mới.
             if ((-not $isFirstChunk -or -not (Test-Fits $cur $cb)) -and $cur.blocks.Count -gt 0) { $cur = New-Part }
             if (-not (Test-Fits $cur $cb)) {
@@ -512,11 +583,11 @@ function Split-Card($card, [string]$title, [int]$maxBytes) {
 # ---------- Gửi card ----------
 # Đo payload, tách khi vượt $MaxPayloadBytes, ghi logs\<prefix>.json (+ <prefix>-2.json, ...), rồi in (DryRun) hoặc post Teams.
 function Send-Report($card, [string]$title, [string]$payloadPrefix) {
-    $size = Get-PayloadBytes $card
+    $cards = @(ConvertTo-CollapsibleCard $card)
+    $size = Get-PayloadBytes $cards[0]
     Write-Host ("Payload: {0:N0} bytes" -f $size)
-    $cards = @($card)
     if ($size -gt $MaxPayloadBytes) {
-        $cards = @(Split-Card $card $title $MaxPayloadBytes)
+        $cards = @(foreach ($part in Split-Card $card $title $MaxPayloadBytes) { ConvertTo-CollapsibleCard $part })
         Write-Host "Card vượt $MaxPayloadBytes bytes, tách thành $($cards.Count) tin nhắn:"
         for ($p = 0; $p -lt $cards.Count; $p++) {
             $partSize = Get-PayloadBytes $cards[$p]
@@ -813,7 +884,7 @@ function New-SprintCard($sprint, [object[]]$sprintIssues, [string]$title) {
                 (New-Text $header),
                 (New-Text ($chunk -join "`r`n") @{ spacing = 'Small' })
             )
-            [void]$body.Add($block)
+            [void]$body.Add((Set-Collapsible $block 1 -Continued:($from -gt 0)))
         }
     }
     return (New-AdaptiveCard @($body))
@@ -830,7 +901,7 @@ function Send-SprintCards([object[]]$sprints, [bool]$afterDaily) {
         $title = Get-SprintTitle $sprint
         $card = New-SprintCard $sprint $sprintIssues $title
         # File log theo id sprint: một lần chạy gửi nhiều sprint thì file của sprint sau không đè sprint trước.
-        [IO.File]::WriteAllText((Join-Path $logDir "sprint-$id-card-for-designer.json"), ($card | ConvertTo-Json -Depth 30), $utf8)
+        [IO.File]::WriteAllText((Join-Path $logDir "sprint-$id-card-for-designer.json"), ((ConvertTo-CollapsibleCard $card) | ConvertTo-Json -Depth 30), $utf8)
         if (-not $DryRun -and ($afterDaily -or $s -gt 0)) { Start-Sleep -Seconds $PartDelaySeconds }
         Send-Report $card $title "sprint-$id-payload"
         if (Test-GroupSend) { Save-SprintState @($id) '' }
@@ -880,6 +951,8 @@ try {
     $doneStatuses = $doneStatusNames | ForEach-Object { '"' + $_ + '"' }
     # Biểu đồ tròn trong card daily và card sprint; project tự tắt bằng SHOW_CHART=false.
     $showChart = Get-BoolSetting $cfg 'SHOW_CHART' $true
+    # Section, bảng đóng góp và danh sách task từng người thu gọn sẵn, bấm để mở; project tự tắt bằng COLLAPSE_SECTIONS=false.
+    $collapseSections = Get-BoolSetting $cfg 'COLLAPSE_SECTIONS' $true
 
     if ($sprintOnly) {
         $phase = 'sprint-only'
@@ -1307,7 +1380,10 @@ try {
             for ($r = 1; $r -lt $rows.Count; $r++) { $rows[$r].separator = $true }
             $items += $rows
         }
-        return @{ type = 'Container'; style = $style; spacing = 'Medium'; items = $items }
+        $section = @{ type = 'Container'; style = $style; spacing = 'Medium'; items = $items }
+        # Section không có dòng nào thì không thu gọn: chỉ có một câu ngắn.
+        if ($rows.Count -eq 0) { return $section }
+        return (Set-Collapsible $section 2)
     }
 
     $cardTitle = "📋 Daily report $jiraProject — $titleRange"
@@ -1395,10 +1471,11 @@ try {
             # Bảng đóng góp
             if ($people.Count -ge 2) {
                 $facts = @(foreach ($p in (Get-Ranked $people)) { @{ title = (Get-ShortName $p.n); value = (Format-Stats $p.t $p.m) } })
-                [void]$body.Add(@{ type = 'Container'; spacing = 'Medium'; separator = $true; items = @(
+                $contribution = @{ type = 'Container'; spacing = 'Medium'; separator = $true; items = @(
                     (New-Text '👥 Đóng góp' @{ weight = 'Bolder' }),
                     @{ type = 'FactSet'; spacing = 'Small'; facts = $facts }
-                ) })
+                ) }
+                [void]$body.Add((Set-Collapsible $contribution 1))
             }
         }
 
@@ -1419,7 +1496,7 @@ try {
     }
 
     $card = Build-Card
-    [IO.File]::WriteAllText((Join-Path $logDir 'card-for-designer.json'), ($card | ConvertTo-Json -Depth 30), $utf8)
+    [IO.File]::WriteAllText((Join-Path $logDir 'card-for-designer.json'), ((ConvertTo-CollapsibleCard $card) | ConvertTo-Json -Depth 30), $utf8)
     [IO.File]::WriteAllText((Join-Path $logDir 'last-summary.json'), ($current | ConvertTo-Json -Depth 10), $utf8)
     Send-Report $card $cardTitle 'last-payload'
 

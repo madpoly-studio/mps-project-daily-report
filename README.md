@@ -22,6 +22,14 @@ nhiều người hơn thì phần đuôi gộp thành "Khác". "Khác" và "Chư
 Client không vẽ được chart thì hiện danh sách text "Tên: N task (x%)" thay thế. Tắt bằng `SHOW_CHART=false`. Teams không hỗ trợ ghi tên lên lát,
 tên chỉ nằm ở chú thích màu bên cạnh.
 
+**Bấm để mở / thu gọn** (có ở cả card daily và card sprint, thu gọn sẵn, mũi tên `▸` / `▾`): card daily thu gọn các dòng của 3 section
+(tiêu đề + gợi ý vẫn hiện; section không có dòng nào thì không có nút) và bảng "👥 Đóng góp"; card sprint thu gọn danh sách task
+của từng người (dòng "👤 Tên · x/y task hoàn thành" vẫn hiện). Các phần còn lại luôn hiện. Tắt bằng `COLLAPSE_SECTIONS=false`.
+- Phần đang ẩn vẫn nằm trong card nên vẫn tính vào giới hạn ~20KB: card dài vẫn bị tách thành nhiều tin nhắn như bên dưới.
+  Mỗi khối thu gọn còn tốn thêm ~0,4KB, nên số tin nhắn có thể nhiều hơn so với khi tắt.
+- Nút của mỗi tin nhắn hoạt động độc lập: mở section ở phần 1 không mở phần "(tiếp)" ở phần 2.
+- Trạng thái mở / thu gọn là riêng của từng người xem và không được lưu: tải lại thì card về trạng thái thu gọn.
+
 Card lớn hơn ~20KB (Teams lặng lẽ bỏ card quá lớn dù webhook vẫn trả 202) được tự tách thành nhiều tin nhắn liên tiếp
 (`· phần 1/N`, `phần 2/N`, ..., cách nhau 5 giây), giữ đủ mọi dòng; section nào vừa một tin nhắn thì giữ nguyên,
 section quá dài mới chia theo dòng (phần sau ghi "(tiếp)").
@@ -44,6 +52,7 @@ Sáng hôm sau khi sprint kết thúc, ngay sau card daily là một card **tổ
   (kèm trạng thái). Task chưa gán người nằm cuối. Không ghép MR, không link — chỉ để tổng kết.
   Task "hoàn thành" = trạng thái nằm trong `JIRA_DONE_STATUSES` hoặc thuộc nhóm trạng thái done của Jira.
   Người có hơn 40 task được chia thành nhiều khối (`(tiếp)`) để card dài vẫn tách tin nhắn được.
+  Khi bật thu gọn, các khối của cùng một người nằm trong cùng tin nhắn được gộp lại, chỉ có một nút.
 - **Chỉ gửi group một lần**: id sprint đã gửi được lưu trong `state\<KEY>.json` (`sprintsReported`, giữ 50 id gần nhất).
   `-DryRun` / `-Test` luôn hiện card (không lọc theo danh sách này) và không ghi `state\<KEY>.json`.
 - **Không mất card sprint**: card sprint được đọc và gửi **sau** khi daily đã gửi xong, nên lỗi phía sprint không chặn daily.
@@ -103,7 +112,7 @@ Bản cũ dùng `state.json` ở thư mục gốc, để mọi key trong `.env` 
 key cùng tên trong `.env`. Key tuỳ chọn không dùng thì để dạng comment (`# KEY=...`). Comment phải nằm trên dòng riêng.
 `JIRA_PROJECT`, `JIRA_BOARD_ID`, `GITLAB_PROJECTS`, `GITLAB_SERVER_PROJECTS`, `TEAMS_WEBHOOK_URL` chỉ được khai báo trong file project (có trong
 `.env` thì báo lỗi); `GITLAB_PROJECTS` bắt buộc, `TEAMS_WEBHOOK_URL` bắt buộc khi gửi group.
-`JIRA_DONE_STATUSES`, `SHOW_CHART` có thể đặt trong `.env` làm mặc định chung.
+`JIRA_DONE_STATUSES`, `SHOW_CHART`, `COLLAPSE_SECTIONS` có thể đặt trong `.env` làm mặc định chung.
 
 ### `.env` — dùng chung (không commit, mẫu `.env.sample`)
 
@@ -125,6 +134,7 @@ key cùng tên trong `.env`. Key tuỳ chọn không dùng thì để dạng com
 | `TEAMS_WEBHOOK_URL` | URL Workflow "Post to a channel when a webhook request is received" của channel Teams nhận báo cáo project này (xem [Tạo URL webhook Teams](#tạo-url-webhook-teams-workflows)) |
 | `JIRA_DONE_STATUSES` | (tuỳ chọn) mặc định `Closed,Resolved,Done` |
 | `SHOW_CHART` | (tuỳ chọn) `true` / `false`: hiện biểu đồ tròn task done theo người trong card daily và card sprint; mặc định `true` |
+| `COLLAPSE_SECTIONS` | (tuỳ chọn) `true` / `false`: thu gọn sẵn các section, bảng đóng góp và danh sách task từng người, bấm để mở; `false` thì luôn hiện hết; mặc định `true` |
 
 ### Tạo URL webhook Teams (Workflows)
 
